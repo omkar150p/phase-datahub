@@ -62,6 +62,19 @@ export const historicalQueries = {
     ${viewSource} AND v.view_id = $2::numeric`,
   gap: `${activeGaps} AND first_view_id <= $2::numeric AND last_view_id >= $2::numeric
     ORDER BY first_view_id DESC, id DESC LIMIT 1`,
+  // Keep the tag in the index order so an older source does not scan newer response IDs.
+  heads: `SELECT tags.tag,
+      jsonb_build_object('height', h.height::text, 'hash', h.hash,
+        'blockTimestampSecs', h.block_timestamp_secs::text, 'observedAt', r.observed_at,
+        'rpcMethod', r.method, 'responseId', r.id::text) AS observation
+    FROM (VALUES ('latest'), ('finalized')) AS tags(tag)
+    CROSS JOIN LATERAL (
+      SELECT response_id, height, hash, block_timestamp_secs
+      FROM block_head_observations
+      WHERE source_id = $1 AND tag = ANY(ARRAY[tags.tag])
+      ORDER BY tag, response_id DESC LIMIT 1
+    ) h
+    JOIN rpc_responses r ON r.source_id = $1 AND r.id = h.response_id`,
 };
 
 function isViewId(value: unknown): value is string {
@@ -118,13 +131,7 @@ async function readArchiveContext(client: PoolClient, endpoint: string) {
   coverage.hasMoreCollectorObservationGaps = observationGaps.rows.length > METADATA_LIMIT;
 
   const heads = await client.query<{ tag: "latest" | "finalized"; observation: unknown }>(
-    `SELECT DISTINCT ON (h.tag) h.tag,
-      jsonb_build_object('height', h.height::text, 'hash', h.hash,
-       'blockTimestampSecs', h.block_timestamp_secs::text, 'observedAt', r.observed_at,
-       'rpcMethod', r.method, 'responseId', r.id::text) AS observation
-     FROM block_head_observations h JOIN rpc_responses r ON r.source_id = h.source_id AND r.id = h.response_id
-     WHERE h.source_id = $1 ORDER BY h.tag, h.response_id DESC`,
-    [source.id],
+    historicalQueries.heads, [source.id],
   );
   for (const head of heads.rows) blockHeads[head.tag] = head.observation;
   return { id: source.id, source: provenance, blockHeads, coverage };

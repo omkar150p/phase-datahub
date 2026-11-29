@@ -554,6 +554,8 @@ interface PlanNode {
   "Index Name"?: string;
   "Index Cond"?: string;
   "Scan Direction"?: string;
+  "Actual Rows": number;
+  "Actual Loops": number;
   Plans?: PlanNode[];
 }
 
@@ -567,7 +569,7 @@ async function explain(sql: string, values: unknown[]) {
   const nodes = flattenPlan(plan.Plan);
   return { executionMs: plan["Execution Time"], nodes: nodes.map((node) => ({
     type: node["Node Type"], index: node["Index Name"], direction: node["Scan Direction"],
-    condition: node["Index Cond"],
+    condition: node["Index Cond"], rows: node["Actual Rows"], loops: node["Actual Loops"],
   })) };
 }
 
@@ -685,4 +687,49 @@ test("large isolated archive uses keyset, detail and active-gap indexes with bou
   t.diagnostic("integrity SQL and comparison " + JSON.stringify({
     medianMs: integrityTimings[2], maxMs: integrityTimings[4],
   }));
+});
+
+test("block heads read one indexed observation per tag and source even with long history", async (t) => {
+  const source = await db.registerSource(endpoint, identity);
+  const other = await db.registerSource(otherEndpoint, identity);
+  const response = await seed(source, ["9"]);
+  assert.deepEqual((await list()).blockHeads, { latest: null, finalized: null });
+
+  await pool.query(`WITH saved AS (
+    INSERT INTO rpc_responses (source_id, method, purpose, request_body, response_body, observed_at)
+    SELECT sources.source_id, 'eth_getBlockByNumber', tags.tag || '_head', n::text, ''::bytea, $3
+    FROM (VALUES ($1::integer), ($2::integer)) AS sources(source_id)
+    CROSS JOIN (VALUES ('latest'), ('finalized')) AS tags(tag)
+    CROSS JOIN generate_series(1, 10000) AS numbers(n)
+    WHERE sources.source_id = $1 OR tags.tag = 'latest'
+    ORDER BY sources.source_id, tags.tag, numbers.n
+    RETURNING id, source_id, purpose, request_body
+  )
+  INSERT INTO block_head_observations (response_id, source_id, tag, height, hash, block_timestamp_secs)
+  SELECT id, source_id, split_part(purpose, '_', 1),
+    CASE WHEN request_body = '10000' THEN source_id ELSE request_body::numeric END,
+    '0x' || repeat('a', 64), 1 FROM saved`, [source, other, receipt]);
+  await pool.query("ANALYZE block_head_observations; ANALYZE rpc_responses");
+
+  const plan = await explain(historicalQueries.heads, [source]);
+  const headScan = plan.nodes.find((node) => node.index === "heads_by_source_tag");
+  assert.ok(headScan?.condition?.includes("source_id ="));
+  assert.ok(headScan?.condition?.includes("tag ="));
+  assert.equal(headScan?.rows, 1);
+  assert.equal(headScan?.loops, 2);
+  t.diagnostic("bounded head plan " + JSON.stringify(plan));
+
+  const body = await list();
+  assert.equal(body.blockHeads.latest.responseId, String(BigInt(response) + 20_000n));
+  assert.equal(body.blockHeads.finalized.responseId, String(BigInt(response) + 10_000n));
+  assert.equal(body.blockHeads.latest.height, String(source));
+  assert.equal(body.blockHeads.finalized.height, String(source));
+  assert.equal(body.blockHeads.latest.rpcMethod, "eth_getBlockByNumber");
+  assert.deepEqual((await lookup("9", 200)).blockHeads, body.blockHeads);
+
+  const otherApi = buildApi(pool, otherEndpoint, quiet);
+  t.after(() => otherApi.close());
+  const otherHeads = (await list("", otherApi)).blockHeads;
+  assert.equal(otherHeads.latest.height, String(other));
+  assert.equal(otherHeads.finalized, null);
 });
