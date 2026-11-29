@@ -1,8 +1,18 @@
 # M1.3 24-hour soak readiness
 
-**GO for the isolated 24-hour reliability run.** Full pilot dump restore, gap investigation, isolated VPS seed, Phase RPC compatibility and resource gates passed. This is the pre-launch record. Completion requires a measured continuous run, separate restart and a verified restore of the new final dump.
+**NO-GO — launch blocked before the collector started.** The actual pilot restore and source-gap investigation passed. The isolated 24-hour supervisor stopped at its baseline dump gate. There is no measured 24-hour window.
 
-## Readiness gates
+## Observed launch blocker
+
+The supervisor started on **29 Nov 2026 17:47:38 UTC / 23:17:38 IST** and exited with code **1** at **17:47:42 UTC / 23:17:42 IST**. There were zero systemd restarts and no collector PID, poll log or main/recovery segment. The isolated seed still has checkpoint revision **6959**, high view **8967877** and **9,777** raw responses.
+
+The baseline backup failed with PostgreSQL `permission denied for sequence collector_observation_gaps_id_seq`. The two PostgreSQL errors at `17:47:41.677` and `17:47:42.055 UTC` correspond to the baseline and partial-dump attempts. A read-only privilege query confirmed the backup monitor lacks `SELECT` on all four archive sequences. The provisioning step granted table reads and the WAL metadata function. It omitted sequence reads. The initial readiness verification exercised snapshot, raw and API reads, and did not exercise `pg_dump` under the actual monitor role before launch.
+
+The failed invocation and partial artifacts were preserved. The private bundle transferred to D: and verified at **17:50:21.184 UTC / 23:20:21.184 IST**, bytes **981,761**, SHA-256 `8c7ee621b9ae301d07e5715258667e62e3f5665493590a88db83e816bd71d094`. There is no final dump from this invocation. `24h-startup-diagnosis.txt`, `last-24h-status.json`, `24h-transfer-verification.json` and `capture-off-vps/control/backup-errors.txt` record this outcome under the protected evidence root below.
+
+A fresh start requires granting the monitor **read-only `SELECT` on the four named archive sequences in this isolated cluster**, then verifying an exported-snapshot custom dump under that exact role, its catalogue, hash and sequence values. The named sequences are `public.collector_observation_gaps_id_seq`, `public.rpc_responses_id_seq`, `public.sources_id_seq` and `public.view_gaps_id_seq`. Verify the isolated identity and checkpoint, document a fresh invocation, and preserve this failed run before any retry. No grant or retry was made after the stop gate.
+
+## Checks verified before launch
 
 | Gate | Verified result |
 | --- | --- |
