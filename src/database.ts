@@ -29,8 +29,14 @@ interface FloorEvidence {
 }
 
 export function createPool(connectionString: string, options?: string): Pool {
+  if (options !== undefined) {
+    // pg gives URI options precedence over the pool configuration.
+    const url = new URL(connectionString);
+    url.searchParams.set("options", options);
+    connectionString = url.href;
+  }
   return new Pool({
-    connectionString, options, connectionTimeoutMillis: 5_000, statement_timeout: 20_000,
+    connectionString, connectionTimeoutMillis: 5_000, statement_timeout: 20_000,
     idle_in_transaction_session_timeout: 25_000,
   });
 }

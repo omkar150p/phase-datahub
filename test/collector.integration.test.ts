@@ -48,6 +48,18 @@ after(async () => {
   }
 });
 
+test("explicit database session options preserve schema isolation", async () => {
+  const url = new URL(process.env.TEST_DATABASE_URL!);
+  url.searchParams.set("options", "-c search_path=public");
+  const isolated = createPool(url.href, "-c search_path=" + schema);
+  try {
+    const { rows: [session] } = await isolated.query<{ schema: string }>("SELECT current_schema() AS schema");
+    assert.equal(session?.schema, schema);
+  } finally {
+    await isolated.end();
+  }
+});
+
 async function boot(mock: Awaited<ReturnType<typeof mockServer>>, settings = {}) {
   const rpc = mock.rpc();
   const id = await db.registerSource(rpc.endpoint, await rpc.getIdentity());
