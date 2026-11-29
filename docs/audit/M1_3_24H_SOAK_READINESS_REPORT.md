@@ -17,6 +17,11 @@
 
 Run order is the baseline recheck, one 86,400-second main window, graceful stop, and a separate 1,800-second recovery window from the last persisted checkpoint. The result remains open until the final backup is transferred, restored and compared independently. No network-wide conclusion is inferred from the single source.
 
+## Live retry
+
+**RUNNING** as of 2026-11-29T19:06:59.421648+00:00. The first committed poll was 2026-11-29T19:06:51.889Z (2026-11-30 00:36:51.889 IST). It resumed from the restored seed's exclusive cursor `8967870` and committed high view `9088134`. The in-process API checks returned HTTP 200 for list and detail. The expected main-window boundary is 2026-12-01 00:36:51.889 IST, followed by a separate 30-minute recovery run. The elapsed time before this invocation is outside the measured window. Final reliability, backup and independent restore results are pending.
+
+
 ## Observed launch blocker
 
 The supervisor started on **29 Nov 2026 17:47:38 UTC / 23:17:38 IST** and exited with code **1** at **17:47:42 UTC / 23:17:42 IST**. There were zero systemd restarts and no collector PID, poll log or main/recovery segment. The isolated seed still has checkpoint revision **6959**, high view **8967877** and **9,777** raw responses.
