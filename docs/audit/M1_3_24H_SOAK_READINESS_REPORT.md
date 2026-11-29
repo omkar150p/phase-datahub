@@ -1,6 +1,21 @@
 # M1.3 24-hour soak readiness
 
-**NO-GO — launch blocked before the collector started.** The actual pilot restore and source-gap investigation passed. The isolated 24-hour supervisor stopped at its baseline dump gate. There is no measured 24-hour window.
+**GO for the isolated retry.** The monitor backup gate now passes under the real account. Completion requires the measured 24-hour window, post-restart recovery and the independent restore of the final backup.
+
+## Verified retry gate
+
+| Gate | Fresh verification |
+| --- | --- |
+| Backup role | PASS. The real monitor read all 10 tables and all four sequences, and its connections to the three other databases were rejected. Application object owners, collector grants and the pilot database were preserved. [Permission and backup evidence](M1_3_PERMISSION_REMEDIATION_REPORT.md) |
+| Actual monitor backup | PASS. Exported-snapshot custom dump 103,504,709 bytes, PostgreSQL 17.12, `pg_dump` exit 0, `pg_restore --list` exit 0, full decode exit 0, four sequence-state entries. SHA-256 `569f69bfd94797051df52720a69bf1ef834d8f74c89f4920b745b2a07ee09cc9` matched the independently computed file hash. Checked 2026-11-29T18:10:23.122Z. |
+| Seed and checkpoint continuity | PASS. The dump manifest's raw-response entries, checksums, counts, migrations, gap counts and checkpoint exactly matched the seed. Verified 9,777 raw responses, 709,374 occurrences, 143,093 projections, revision 6959 and high view 8967877. Expected initial exclusive cursor 8967870. The original pilot and 24-hour target are separate PostgreSQL clusters. |
+| Pinned runtime | PASS. VPS application `1947a1e9f3328a235295a57fcad86cf92b1193d7` at a clean checkout, original lockfile, Node v24.22.3, PostgreSQL 17.12. The pinned RPC suite passed 15 tests. No second collector process before the retry. |
+| RPC and API | PASS. Current pinned client returned three view records from `https://rpc-main.phase.xyz`, chain `1015`, genesis `0x50b453b2fc402366a4341b111cd63539676277199c34339f07a10e73f964e2f7` at 2026-11-29T18:10:22.860Z. The in-process historical list and view-detail reads returned HTTP 200 against the isolated database. |
+| VPS health and capacity | PASS. Running Mumbai e2-medium with 2 vCPU and a 30 GiB boot disk. Free disk 23,720,583,168 B, free inodes 3,682,892, available RAM 3,241,385,984 B at the backup check. The clock was synchronized. PostgreSQL log rotation is one hour or 32 MB. IAP operations and RPC HTTPS worked. The scheduled VM deletion remains 21 Dec 2026 at 23:00 IST. |
+| Evidence and independent restore | PASS for readiness. Earlier actual pilot dump hash and application verification rechecked. Windows D: had 179,906,789,376 bytes free, PostgreSQL 17.12 available and loopback restore port 45478 available. Evidence directories are protected by the Windows account, SYSTEM and Administrators. VPS evidence uses directory mode `0700` and dump mode `0600`. |
+| Supervision and monitoring | PASS for configuration. A fresh private runtime and separate non-restarting systemd unit preserve the first failed invocation. The supervisor records 60-second process/database samples, periodic historical API checks, per-attempt RPC/body capture, checkpoint progression, gap counts and restart evidence. VPS supervision is independent of the interactive terminal. |
+
+Run order is the baseline recheck, one 86,400-second main window, graceful stop, and a separate 1,800-second recovery window from the last persisted checkpoint. The result remains open until the final backup is transferred, restored and compared independently. No network-wide conclusion is inferred from the single source.
 
 ## Observed launch blocker
 
@@ -10,15 +25,15 @@ The baseline backup failed with PostgreSQL `permission denied for sequence colle
 
 The failed invocation and partial artifacts were preserved. The private bundle transferred to D: and verified at **17:50:21.184 UTC / 23:20:21.184 IST**, bytes **981,761**, SHA-256 `8c7ee621b9ae301d07e5715258667e62e3f5665493590a88db83e816bd71d094`. There is no final dump from this invocation. `24h-startup-diagnosis.txt`, `last-24h-status.json`, `24h-transfer-verification.json` and `capture-off-vps/control/backup-errors.txt` record this outcome under the protected evidence root below.
 
-A fresh start requires granting the monitor **read-only `SELECT` on the four named archive sequences in this isolated cluster**, then verifying an exported-snapshot custom dump under that exact role, its catalogue, hash and sequence values. The named sequences are `public.collector_observation_gaps_id_seq`, `public.rpc_responses_id_seq`, `public.sources_id_seq` and `public.view_gaps_id_seq`. Verify the isolated identity and checkpoint, document a fresh invocation, and preserve this failed run before any retry. No grant or retry was made after the stop gate.
+A fresh start requires granting the monitor **read-only `SELECT` on the four named archive sequences in this isolated cluster**, then verifying an exported-snapshot custom dump under that exact role, its catalogue, hash and sequence values. The named sequences are `public.collector_observation_gaps_id_seq`, `public.rpc_responses_id_seq`, `public.sources_id_seq` and `public.view_gaps_id_seq`. Verify the isolated identity and checkpoint, document a fresh invocation, and preserve this failed run before any retry. The first invocation stopped there. The subsequent isolated remediation and its fresh backup proof are documented above.
 
-## Checks verified before launch
+## Checks verified for the first invocation
 
 | Gate | Verified result |
 | --- | --- |
 | Evidence and restore gate | PASS. Actual 103,505,386-byte pilot dump matched SHA-256 `7389198818f8e0e3e50da5f78438c532ce4e5eb3528da069e9a1c0d6ae1d5c19` on VPS and Windows. The fresh PostgreSQL restore and independent API/database reconciliation passed. [Full restore report](M1_3_FULL_RESTORE_VERIFICATION_REPORT.md) |
 | Source gaps | PASS for investigation. The 29 candidates are currently unavailable from this public source. Historical classifications for all 298 unavailable ranges matched archived floor evidence. No rows or classifications changed. [Gap report](M1_3_SOURCE_GAP_INVESTIGATION.md) |
-| Pinned source and runtime | VPS detached collector and read API `1947a1e9f3328a235295a57fcad86cf92b1193d7`, clean working tree, unchanged lockfile SHA-256 `24cfd241e0936b3f07cc9c12421eac8dce1d6f2bb3f6aefa622ebcbc5549b4e0`, Node 24.22.3 / npm 11.19.1 / PostgreSQL 17.12. Current repository baseline `68dd689f6a8273beaa126f214a9a0ed5a21d3d93`. No application change or dependency update was required. |
+| Pinned source and runtime | VPS detached collector and read API `1947a1e9f3328a235295a57fcad86cf92b1193d7`, clean working tree, unchanged lockfile SHA-256 `24cfd241e0936b3f07cc9c12421eac8dce1d6f2bb3f6aefa622ebcbc5549b4e0`, Node 24.22.3 / npm 11.19.1 / PostgreSQL 17.12. Earlier audit baseline `68dd689f6a8273beaa126f214a9a0ed5a21d3d93`. No application change or dependency update was required. |
 | Phase HTTPS | Pinned client on the VPS verified live chain `1015`, genesis `0x50b453b2fc402366a4341b111cd63539676277199c34339f07a10e73f964e2f7` and three returned view records. Receipt **29 Nov 17:44:20.324 UTC / 23:14:20.324 IST**. Deadline 5 s, concurrency 1, three configured retries, existing jittered backoff and 32 MiB body limit. |
 | Isolated DB and continuity | `phase_datahub_soak_m13_24h`, `127.0.0.1:55476`, PostgreSQL system ID `7713650195275071324`, separate storage under `/var/lib/phase-datahub-soak/m13-24h-20261129/pgdata`. Restored seed exactly matched 9,777 original raw response IDs/hashes, 709,374 occurrences, 143,093 projections, migrations 001/002 and revision **6959** / high view **8967877**. Original pilot database remains separate on 55473. |
 | Resource capacity | VPS e2-medium, 2 vCPU, 30 GiB balanced disk, synchronized clock, **23,728,779,264 free bytes**, **3,682,934 free inodes**, **3,189,714,944 available RAM bytes** and no swap after seed. Windows D: **179,915,337,728 free bytes**. Observed prior growth was 799,956,992 database bytes in 12.5 hours. A roughly 1.6 GB daily database estimate excludes capture copies, WAL, dumps, staging and uncertainty. Launch requires at least 16 GiB free and sampler warns below 10 GiB and stops below 8 GiB or 10% free inodes. |
