@@ -1,3 +1,4 @@
+import { archiveHealth, type ArchiveMonitorOptions } from "./archive-health.js";
 import { constants } from "node:fs";
 import { open, statfs } from "node:fs/promises";
 import { join } from "node:path";
@@ -32,6 +33,7 @@ interface Contact {
 }
 
 export interface MonitorMemory {
+  previousArchiveBytes?: number | null;
   rpc: Contact;
   view: Progress;
   latest: HeadState;
@@ -58,6 +60,7 @@ export function emptyMonitorMemory(): MonitorMemory {
 }
 
 export interface MonitorThresholds {
+  archive?: ArchiveMonitorOptions;
   heartbeatMs: number;
   identityIntervalMs: number;
   viewStaleMs: number;
@@ -344,6 +347,12 @@ export class ReliabilityMonitor {
     if (!db || rpcProblem) unobserved.add("ingestion_stale");
     if (!spool) for (const key of ["spool_integrity", "spool_incomplete", "spool_database_mismatch", "receipt_backlog", "replay_stalled", "unexpected_receipt_deletion"]) unobserved.add(key);
     if (freeBytes === null) unobserved.add("disk_pressure");
+    const archive = this.thresholds.archive ? await archiveHealth(this.thresholds.archive, now, memory.previousArchiveBytes) : null;
+    if (archive) {
+      for (const condition of archive.issues) note(condition.event, condition.severity, condition.component, condition.message, condition.action, condition.metrics);
+      for (const event of archive.unobserved) unobserved.add(event);
+      if (archive.status) memory.previousArchiveBytes = archive.status.backlogBytes;
+    }
     const events = updateIncidents(memory.incidents, issues, now, this.thresholds.cooldownMs, this.thresholds.repeatMs, unobserved);
     memory.incidents = events.active;
     return { memory, notifications: events.notifications, status: {
@@ -359,6 +368,7 @@ export class ReliabilityMonitor {
         pendingOperations: spool?.pending.length ?? null, sampledPendingReceipts: spool ? pendingReceipts : null,
         sampledSegments, oldestPendingAtMs: spool?.oldestPendingMs ?? null, localAcknowledgements: spool?.acknowledged ?? null,
         freeBytes, freeInodes, corrupt, incomplete, pressure },
+      ...(archive ? { archive: archive.status } : {}),
       incidents: events.active,
     } };
   }

@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { saveState } from "../src/archive-store.js";
 import { buildApi } from "../src/api.js";
 import { Collector } from "../src/collector.js";
 import { ArchiveDatabase, createPool, migrate } from "../src/database.js";
@@ -407,6 +408,41 @@ test("independent disk alerts escalate and admission preserves the checkpoint an
     assert.ok(healthy.notifications.some(alert => alert.event === "disk_pressure" && alert.severity === "RECOVERY"));
   } finally {
     await guarded?.close();
+    await lab.close();
+  }
+});
+
+test("the existing monitor preserves archive incidents across a stale worker snapshot and sends one recovery", linux, async () => {
+  const lab = await setup();
+  try {
+    const path = join(lab.root, "archive-status.json");
+    const start = Date.now();
+    const state = {
+      version: 1, at: new Date(start).toISOString(), eligible: 1, archived: 0, remoteVerified: 0, restoreVerified: 0,
+      pending: 1, failed: 1, quarantined: 0, partial: 0, acknowledged: 0, pendingCommit: 1, activeOrDeferred: 0,
+      backlogBytes: 256, oldestAgeMs: 5000, remoteBytes: 0, growthBytesPerDay: null, uploadBytesPerSecond: null,
+      readbackMs: null, lastSuccessAt: null, lastVerifiedAt: null, available: false,
+      authenticationFailures: 0, hashMismatches: 0, retries: 1, errors: { unavailable: 1 },
+    };
+    const monitor = new ReliabilityMonitor(lab.server.endpoint, lab.path, limits, lab.pool, { ...tuning,
+      archive: { path, maxStatusAgeMs: 1000, pendingAgeMs: 1000, maxRemoteBytes: null } }, 150, 0);
+    await saveState(path, state);
+    const outage = await monitor.sample(emptyMonitorMemory(), start);
+    assert.equal(outage.status.healthy, false);
+    assert.equal(outage.status.archive?.pending, 1);
+    assert.ok(outage.notifications.some(x => x.event === "archive_unavailable" && x.severity === "CRITICAL"));
+    const stale = await monitor.sample(outage.memory, start + 2000);
+    assert.equal(stale.status.archive, null);
+    assert.ok(stale.memory.incidents.some(x => x.event === "archive_unavailable"));
+    assert.ok(!stale.notifications.some(x => x.event === "archive_unavailable" && x.severity === "RECOVERY"));
+    await saveState(path, { ...state, at: new Date(start + 2100).toISOString(), archived: 1, remoteVerified: 1,
+      pending: 0, failed: 0, backlogBytes: 0, oldestAgeMs: null, available: true, errors: {} });
+    const recovery = await monitor.sample(stale.memory, start + 2100);
+    assert.equal(recovery.status.archive?.remoteVerified, 1);
+    assert.ok(recovery.notifications.some(x => x.event === "archive_unavailable" && x.severity === "RECOVERY"));
+    const repeat = await monitor.sample(recovery.memory, start + 2200);
+    assert.ok(!repeat.notifications.some(x => x.event === "archive_unavailable"));
+  } finally {
     await lab.close();
   }
 });

@@ -14,12 +14,15 @@
     "collector": "node dist/src/collector-main.js",
     "api": "node dist/src/api-main.js",
     "monitor": "node dist/src/monitor-main.js",
-    "test": "npm run build && node --test dist/test/rpc.test.js dist/test/collector.integration.test.js dist/test/historical-api.integration.test.js dist/test/durable-capture.test.js dist/test/durable-pipeline.integration.test.js",
+    "archive": "node dist/src/archive-main.js",
+    "test": "npm run build && node --test dist/test/rpc.test.js dist/test/collector.integration.test.js dist/test/historical-api.integration.test.js dist/test/durable-capture.test.js dist/test/durable-pipeline.integration.test.js dist/test/archive.test.js",
     "test:unit": "npm run build && node --test dist/test/rpc.test.js",
     "test:integration": "npm run build && node --test dist/test/collector.integration.test.js dist/test/historical-api.integration.test.js dist/test/durable-pipeline.integration.test.js"
   },
   "dependencies": {
+    "@google-cloud/storage": "9.0.0",
     "fastify": "5.12.8",
+    "google-auth-library": "11.3.4",
     "lossless-json": "4.3.4",
     "p-limit": "6.2.0",
     "pg": "8.23.1"

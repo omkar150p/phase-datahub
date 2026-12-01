@@ -85,6 +85,13 @@ async function main() {
       repeatMs: intEnv("MONITOR_ALERT_REPEAT_MS", 900_000, 500, 86_400_000),
       probeLimit: intEnv("MONITOR_VIEW_PROBE_LIMIT", 32, 1, 250),
       alertLevels: parseLevels(),
+      archive: process.env.ARCHIVE_MONITOR_STATUS_FILE ? {
+        path: process.env.ARCHIVE_MONITOR_STATUS_FILE,
+        maxStatusAgeMs: intEnv("ARCHIVE_MONITOR_STATUS_MAX_AGE_MS", 240_000, 1000, 86_400_000),
+        pendingAgeMs: intEnv("ARCHIVE_MONITOR_PENDING_AGE_MS", 600_000, 1000, 86_400_000),
+        maxRemoteBytes: process.env.ARCHIVE_MONITOR_WARNING_MIB ?
+          intEnv("ARCHIVE_MONITOR_WARNING_MIB", 0, 1, 1_048_576) * 1024 * 1024 : null,
+      } : undefined,
     }, intEnv("MONITOR_RPC_TIMEOUT_MS", 4_000, 100, 30_000), intEnv("MONITOR_RPC_RETRIES", 1, 0, 2));
 
     let state = emptyMonitorMemory();

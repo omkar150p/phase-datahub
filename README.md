@@ -33,6 +33,10 @@ On Windows PowerShell, use `npm.cmd` and `curl.exe` if needed.
 
 A sequence gap is recorded as a candidate until the source returns enough data to mark it unrecoverable from that source or fill it. Block finality is reported by the RPC endpoint. See the [collector and database notes](docs/operations.md) and the [captured RPC evidence](docs/rpc-evidence.md).
 
+## Archive evidence off-host
+
+The Linux archiver can verify and copy sealed evidence to a private Google Cloud Storage bucket independently of PostgreSQL. It keeps local evidence and validates remote generations, complete read-back and SHA-256. Run it with a separately scoped keyless identity. See the [archive operations and recovery runbook](docs/operations/M1_4_3_ARCHIVE_RECOVERY_RUNBOOK.md) for the archive, backup and restore commands.
+
 ## Run tests
 
 Set `TEST_DATABASE_URL` to a separate PostgreSQL database. The test role needs permission to create schemas there. Run `npm test` for the full suite or `npm run test:unit` for the RPC client tests.

@@ -159,7 +159,7 @@ async function safeRead(path: string, byteLimit: number) {
   }
 }
 
-function readSegment(bytes: Buffer, name: string, binding: Binding): Segment {
+export function readSegment(bytes: Buffer, name: string, binding: Binding): Segment {
   const match = SEGMENT.exec(name);
   if (!match || !UUID.test(match[1]!)) fail("Invalid segment name");
   let pos = 0;
