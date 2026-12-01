@@ -121,6 +121,7 @@ test("versioned migrations adopt a populated original schema and serialize concu
       const { rows } = await upgrade.query("SELECT version,name FROM schema_migrations ORDER BY version");
       assert.deepEqual(rows, [
         { version: 1, name: "001_init.sql" }, { version: 2, name: "002_observation_integrity.sql" },
+        { version: 3, name: "003_evidence_receipts.sql" },
       ]);
       assert.deepEqual(await legacy.checkpoint(source), checkpoint);
       assert.deepEqual((await upgrade.query("SELECT response_body FROM rpc_responses WHERE id=$1", [response])).rows[0].response_body, raw);

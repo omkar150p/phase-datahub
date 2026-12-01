@@ -36,7 +36,25 @@ export interface Head {
   blockTimestampSecs: string;
 }
 
+export interface RpcAttempt {
+  method: string;
+  requestBody: string;
+  ordinal: number;
+  startedAt: string;
+}
+export interface AttemptOutcome {
+  status: number | null;
+  observedAt: string;
+  outcome: "complete" | "http" | "oversized" | "timeout" | "cancelled" | "network";
+}
+export interface AttemptCapture {
+  chunk(bytes: Uint8Array): Promise<void>;
+  end(outcome: AttemptOutcome): Promise<void>;
+}
+export type RpcCapture = <T>(attempt: RpcAttempt, use: (capture: AttemptCapture) => Promise<T>) => Promise<T>;
+
 export interface RpcEvidence {
+  receiptId?: string;
   method: string;
   requestBody: string;
   rawResponse: Buffer;
@@ -197,7 +215,7 @@ export function decodeArchivedViewOccurrences(requestBody: string, responseBody:
   return decodeViewPage(decodeEnvelope(responseBody, Number(id), 0), from, Number(limit)).occurrences;
 }
 
-async function readResponseBody(response: Response): Promise<Buffer> {
+async function readResponseBody(response: Response, capture?: AttemptCapture): Promise<Buffer> {
   const stream = response.body;
   if (!stream) return Buffer.alloc(0);
   if (Number(response.headers.get("content-length")) > MAX_RESPONSE_BYTES) {
@@ -217,6 +235,7 @@ async function readResponseBody(response: Response): Promise<Buffer> {
         await reader.cancel();
         throw new RpcError("protocol", "RPC response exceeds 32 MiB");
       }
+      if (capture) await capture.chunk(chunk.value);
       chunks.push(chunk.value);
     }
   } finally {
@@ -269,44 +288,29 @@ export class PhaseRpc {
     this.#limit = pLimit(options.concurrency);
   }
 
-  async getIdentity(signal?: AbortSignal) {
-    const chain = await this.#request("eth_chainId", [], signal);
-    const genesis = await this.#request("eth_getBlockByNumber", ["0x0", false], signal);
-    const header = object(genesis.result, "genesis result");
-    const chainId = hexUint(chain.result, "chain id");
-    const genesisHash = hash(header.hash, "genesis hash");
-    if (hexUint(header.number, "genesis height") !== "0" ||
-        chainId !== PHASE_CHAIN_ID || genesisHash !== PHASE_GENESIS) {
-      throw new RpcError("protocol", "RPC does not match the documented Phase mainnet chain ID and genesis");
-    }
-    return { chainId, genesisHash, evidence: [chain, genesis] };
+  async getIdentity(signal?: AbortSignal, capture?: RpcCapture) {
+    const chain = await this.#request("eth_chainId", [], signal, capture);
+    const genesis = await this.#request("eth_getBlockByNumber", ["0x0", false], signal, capture);
+    return validatePhaseIdentity(chain, genesis);
   }
 
-  async getViews(from: bigint | null, limit: number, signal?: AbortSignal): Promise<ViewPage> {
+  async getViews(from: bigint | null, limit: number, signal?: AbortSignal, capture?: RpcCapture): Promise<ViewPage> {
     if ((from !== null && (from < 0n || from > MAX_UINT64)) ||
         !Number.isInteger(limit) || limit < 1 || limit > MAX_VIEW_PAGE_SIZE) {
       throw new RangeError("Invalid Phase view range");
     }
     const response = await this.#request(
-      VIEW_METHOD, [from === null ? null : new LosslessNumber(from.toString()), limit], signal,
+      VIEW_METHOD, [from === null ? null : new LosslessNumber(from.toString()), limit], signal, capture,
     );
     return { ...response, ...decodeViewPage(response.result, from, limit) };
   }
 
-  async getHead(tag: HeadTag, signal?: AbortSignal): Promise<RpcResult<Head>> {
-    const response = await this.#request("eth_getBlockByNumber", [tag, false], signal);
-    const header = object(response.result, tag + " block");
-    return {
-      ...response,
-      result: {
-        height: hexUint(header.number, tag + " block number"),
-        hash: hash(header.hash, tag + " block hash"),
-        blockTimestampSecs: hexUint(header.timestamp, tag + " block timestamp"),
-      },
-    };
+  async getHead(tag: HeadTag, signal?: AbortSignal, capture?: RpcCapture): Promise<RpcResult<Head>> {
+    const response = await this.#request("eth_getBlockByNumber", [tag, false], signal, capture);
+    return normalizeHead(response, tag);
   }
 
-  async #request(method: string, params: unknown[], signal?: AbortSignal): Promise<RpcResult<unknown>> {
+  async #request(method: string, params: unknown[], signal?: AbortSignal, capture?: RpcCapture): Promise<RpcResult<unknown>> {
     const id = ++this.#id;
     const requestBody = stringify({ jsonrpc: "2.0", id, method, params });
     if (requestBody === undefined) throw new Error("Could not encode RPC request");
@@ -321,7 +325,9 @@ export class PhaseRpc {
           }
           signal?.throwIfAborted();
           try {
-            return await this.#attempt(method, id, requestBody, signal);
+            if (!capture) return await this.#attempt(method, id, requestBody, signal);
+            return await capture({ method, requestBody, ordinal: attempt + 1, startedAt: new Date().toISOString() },
+              recording => this.#attempt(method, id, requestBody, signal, recording));
           } catch (error) {
             if (error instanceof RpcError && (error.kind === "rate_limit" || error.retryAfterMs > 0)) {
               const cooldown = Math.max(this.#retryDelay(attempt), error.retryAfterMs);
@@ -336,7 +342,7 @@ export class PhaseRpc {
         const willRetry = error.retryable && attempt < this.options.retries;
         this.log(willRetry ? "warn" : "error", "rpc_error", {
           endpoint: this.endpoint, method, attempt: attempt + 1, kind: error.kind, code: error.code,
-          message: error.message, retryAfterMs: error.retryAfterMs, willRetry,
+          retryAfterMs: error.retryAfterMs, willRetry,
         });
         if (!willRetry) throw error;
         await delay(this.#retryDelay(attempt), undefined, { signal });
@@ -349,37 +355,96 @@ export class PhaseRpc {
     return Math.max(1, Math.floor(cap * (0.5 + Math.random() * 0.5)));
   }
 
-  async #attempt(method: string, id: number, requestBody: string, shutdown?: AbortSignal): Promise<RpcResult<unknown>> {
+  async #attempt(method: string, id: number, requestBody: string, shutdown?: AbortSignal, capture?: AttemptCapture): Promise<RpcResult<unknown>> {
     const timeout = AbortSignal.timeout(this.options.timeoutMs);
     const signal = shutdown ? AbortSignal.any([shutdown, timeout]) : timeout;
+    let storageFailed = false;
+    let captured = false;
+    let status: number | null = null;
+    const record = async (action: () => Promise<void>) => {
+      try {
+        await action();
+      } catch (error) {
+        storageFailed = true;
+        throw error;
+      }
+    };
+    const end = async (outcome: AttemptOutcome["outcome"], at: Date) => {
+      if (!capture) return;
+      await record(() => capture.end({ outcome, status, observedAt: at.toISOString() }));
+      captured = true;
+    };
     try {
       const response = await fetch(this.endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: requestBody,
-        signal,
-        redirect: "error",
+        method: "POST", headers: { "content-type": "application/json" }, body: requestBody, signal, redirect: "error",
       });
+      status = response.status;
       const retryAfterMs = retryAfter(response.headers.get("retry-after"));
-      if (!response.ok) {
-        await response.body?.cancel();
-        const status = response.status;
-        throw new RpcError(
-          status === 429 ? "rate_limit" : "http",
-          "HTTP " + status,
-          status === 408 || status === 429 || status >= 500,
-          status,
-          retryAfterMs,
-        );
-      }
-      const rawResponse = await readResponseBody(response);
+      if (!response.ok && !capture) await response.body?.cancel();
+      const rawResponse = response.ok || capture
+        ? await readResponseBody(response, capture && { ...capture, chunk: bytes => record(() => capture.chunk(bytes)) })
+        : Buffer.alloc(0);
       const observedAt = new Date();
+      await end(response.ok ? "complete" : "http", observedAt);
+      if (!response.ok) {
+        throw new RpcError(status === 429 ? "rate_limit" : "http", "HTTP " + status,
+          status === 408 || status === 429 || status >= 500, status, retryAfterMs);
+      }
       return { method, requestBody, rawResponse, observedAt, result: decodeEnvelope(rawResponse, id, retryAfterMs) };
     } catch (error) {
+      if (storageFailed) throw error;
+      const outcome = shutdown?.aborted ? "cancelled" : timeout.aborted ? "timeout" :
+        error instanceof RpcError && error.kind === "protocol" ? "oversized" : "network";
+      if (!captured) await end(outcome, new Date());
       shutdown?.throwIfAborted();
       if (error instanceof RpcError) throw error;
       if (timeout.aborted) throw new RpcError("timeout", "RPC request timed out", true);
-      throw new RpcError("network", error instanceof Error ? error.message : "RPC network failure", true);
+      throw new RpcError("network", "RPC transport failed", true);
     }
   }
+}
+
+export function validatePhaseIdentity(chain: RpcResult<unknown>, genesis: RpcResult<unknown>) {
+  const header = object(genesis.result, "genesis result");
+  const chainId = hexUint(chain.result, "chain id");
+  const genesisHash = hash(header.hash, "genesis hash");
+  if (hexUint(header.number, "genesis height") !== "0" ||
+      chainId !== PHASE_CHAIN_ID || genesisHash !== PHASE_GENESIS) {
+    throw new RpcError("protocol", "RPC does not match the documented Phase mainnet chain ID and genesis");
+  }
+  return { chainId, genesisHash, evidence: [chain, genesis] };
+}
+
+export function recordedCall(evidence: RpcEvidence) {
+  let payload: unknown;
+  try {
+    payload = parse(evidence.requestBody);
+  } catch {
+    return invalid("recorded request");
+  }
+  const request = object(payload, "recorded request");
+  const id = uint(request.id, "recorded request ID");
+  if (request.method !== evidence.method || request.jsonrpc !== "2.0" ||
+      !Array.isArray(request.params) || id > BigInt(Number.MAX_SAFE_INTEGER)) return invalid("recorded request");
+  return { params: request.params as unknown[], id: Number(id) };
+}
+
+export function decodeRecordedResponse(evidence: RpcEvidence): RpcResult<unknown> {
+  return { ...evidence, result: decodeEnvelope(evidence.rawResponse, recordedCall(evidence).id, 0) };
+}
+
+export function recordedViews(response: RpcResult<unknown>): ViewPage {
+  const { params } = recordedCall(response);
+  const limit = uint(params[1], "recorded view limit");
+  if (response.method !== VIEW_METHOD || params.length !== 2 || limit < 1n || limit > BigInt(MAX_VIEW_PAGE_SIZE)) {
+    return invalid("recorded view request");
+  }
+  const from = params[0] === null ? null : uint(params[0], "recorded view cursor");
+  return { ...response, ...decodeViewPage(response.result, from, Number(limit)) };
+}
+
+export function normalizeHead(response: RpcResult<unknown>, tag: HeadTag): RpcResult<Head> {
+  const header = object(response.result, tag + " block");
+  return { ...response, result: { height: hexUint(header.number, tag + " block number"),
+    hash: hash(header.hash, tag + " block hash"), blockTimestampSecs: hexUint(header.timestamp, tag + " block timestamp") } };
 }

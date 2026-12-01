@@ -12,7 +12,7 @@ npm run build
 npm run db:migrate
 ```
 
-Run `npm run collector` and `npm run api` in separate terminals with the same database URL. Query the API once both are running.
+The durable collector runs on Linux with an absolute `EVIDENCE_SPOOL_DIR` on a filesystem that supports file and directory sync. Set `EVIDENCE_COLLECTOR_VERSION` to the source revision. Run `npm run collector` and `npm run api` in separate terminals. Use distinct database roles when deploying the services. The independent `npm run monitor` command uses `MONITOR_DATABASE_URL` and a private `MONITOR_STATE_FILE`. [Recovery and status procedures](docs/operations/M1_4_1_2_RECOVERY_RUNBOOK.md)
 
 ```sh
 curl 'http://127.0.0.1:8787/v1/consensus/views?limit=20'

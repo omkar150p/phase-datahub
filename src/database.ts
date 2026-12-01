@@ -1,6 +1,7 @@
 import { Pool, type PoolClient } from "pg";
 import { type Head, type HeadTag, type RpcEvidence, type RpcResult, type ViewPage } from "./phase-rpc.js";
 import { indexViewResponse } from "./observation-index.js";
+import { EvidenceError } from "./evidence-spool.js";
 import { applyMigrations } from "./schema-migrations.js";
 import { classifyRanges, newSequenceGaps, removeObserved, type GapState, type Range } from "./gaps.js";
 
@@ -67,21 +68,35 @@ export async function migrate(pool: Pool): Promise<void> {
   await transaction(pool, applyMigrations);
 }
 
+export interface ArchiveSession {
+  client: PoolClient;
+  rawLinks: Map<string, string>;
+}
+
+function write<T>(pool: Pool, session: ArchiveSession | undefined, work: (client: PoolClient) => Promise<T>): Promise<T> {
+  return session ? work(session.client) : transaction(pool, work);
+}
+
 async function archive(
-  client: PoolClient, sourceId: number, purpose: ResponsePurpose, evidence: RpcEvidence,
+  client: PoolClient, sourceId: number, purpose: ResponsePurpose, evidence: RpcEvidence, session?: ArchiveSession,
 ): Promise<string> {
   const out = await client.query<{ id: string }>(
     "INSERT INTO rpc_responses (source_id, method, purpose, request_body, response_body, observed_at) " +
     "VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
     [sourceId, evidence.method, purpose, evidence.requestBody, evidence.rawResponse, evidence.observedAt],
   );
-  return out.rows[0]!.id;
+  const id = out.rows[0]!.id;
+  if (session) {
+    if (!evidence.receiptId || session.rawLinks.has(evidence.receiptId)) throw new Error("Invalid receipt membership");
+    session.rawLinks.set(evidence.receiptId, id);
+  }
+  return id;
 }
 
 async function archiveViewPage(
-  client: PoolClient, sourceId: number, purpose: ResponsePurpose, page: ViewPage,
+  client: PoolClient, sourceId: number, purpose: ResponsePurpose, page: ViewPage, session?: ArchiveSession,
 ): Promise<string> {
-  const responseId = await archive(client, sourceId, purpose, page);
+  const responseId = await archive(client, sourceId, purpose, page, session);
   await indexViewResponse(client, sourceId, responseId, page.occurrences);
   return responseId;
 }
@@ -201,9 +216,9 @@ export class ArchiveDatabase {
   constructor(readonly pool: Pool) {}
 
   async registerSource(
-    endpoint: string, identity: { chainId: string; genesisHash: string; evidence: RpcEvidence[] },
+    endpoint: string, identity: { chainId: string; genesisHash: string; evidence: RpcEvidence[] }, session?: ArchiveSession,
   ): Promise<number> {
-    return transaction(this.pool, async (client) => {
+    return write(this.pool, session, async (client) => {
       const result = await client.query<{ id: number }>(
         "INSERT INTO sources (endpoint, chain_id, genesis_hash) VALUES ($1, $2, $3) " +
         "ON CONFLICT (endpoint, chain_id, genesis_hash) DO UPDATE SET endpoint = EXCLUDED.endpoint RETURNING id",
@@ -211,7 +226,7 @@ export class ArchiveDatabase {
       );
       const sourceId = result.rows[0]!.id;
       await client.query("INSERT INTO collector_checkpoints (source_id) VALUES ($1) ON CONFLICT DO NOTHING", [sourceId]);
-      for (const evidence of identity.evidence) await archive(client, sourceId, "chain_identity", evidence);
+      for (const evidence of identity.evidence) await archive(client, sourceId, "chain_identity", evidence, session);
       return sourceId;
     });
   }
@@ -237,20 +252,24 @@ export class ArchiveDatabase {
     page: ViewPage,
     retention: { page: ViewPage; complete: boolean } | undefined,
     observationGapMs: number,
+    session?: ArchiveSession,
   ): Promise<{ committed: boolean; highViewId: string | null }> {
     const probe = retention?.page;
-    return transaction(this.pool, async (client) => {
+    return write(this.pool, session, async (client) => {
       const locked = await client.query<Checkpoint>(CHECKPOINT_QUERY + " FOR UPDATE", [sourceId]);
       const previous = locked.rows[0];
       if (!previous) throw new Error("Phase source has no checkpoint");
+      if (session && BigInt(previous.revision) < BigInt(expectedRevision)) {
+        throw new EvidenceError("binding", "Checkpoint predates the durable operation");
+      }
       if (previous.revision !== expectedRevision) {
-        await archiveViewPage(client, sourceId, "superseded_poll", page);
-        if (probe) await archiveViewPage(client, sourceId, "superseded_poll", probe);
+        await archiveViewPage(client, sourceId, "superseded_poll", page, session);
+        if (probe) await archiveViewPage(client, sourceId, "superseded_poll", probe, session);
         return { committed: false, highViewId: previous.highViewId };
       }
 
-      const pageId = await archiveViewPage(client, sourceId, "view_page", page);
-      const probeId = probe && await archiveViewPage(client, sourceId, "retention_probe", probe);
+      const pageId = await archiveViewPage(client, sourceId, "view_page", page, session);
+      const probeId = probe && await archiveViewPage(client, sourceId, "retention_probe", probe, session);
       const earliest = retention?.complete ? probe?.result[0] : undefined;
       const floor = earliest && probe && probeId
         ? { view: BigInt(earliest.viewId), responseId: probeId, observedAt: probe.observedAt }
@@ -303,9 +322,9 @@ export class ArchiveDatabase {
     });
   }
 
-  async archiveHead(sourceId: number, tag: HeadTag, response: RpcResult<Head>): Promise<void> {
-    await transaction(this.pool, async (client) => {
-      const responseId = await archive(client, sourceId, tag === "latest" ? "latest_head" : "finalized_head", response);
+  async archiveHead(sourceId: number, tag: HeadTag, response: RpcResult<Head>, session?: ArchiveSession): Promise<void> {
+    await write(this.pool, session, async (client) => {
+      const responseId = await archive(client, sourceId, tag === "latest" ? "latest_head" : "finalized_head", response, session);
       await client.query(
         "INSERT INTO block_head_observations (response_id, source_id, tag, height, hash, block_timestamp_secs) " +
         "VALUES ($1, $2, $3, $4, $5, $6)",
