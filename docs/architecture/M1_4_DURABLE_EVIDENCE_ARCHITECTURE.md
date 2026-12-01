@@ -1,0 +1,65 @@
+# M1.4 durable evidence architecture and implementation plan
+
+**Design baseline `98f0add`.** Phase 1 documents the design and the observed operating state. The rollout gates below govern implementation on isolated infrastructure before any continuous deployment. [Current-state audit](../audit/M1_4_CURRENT_STATE_AUDIT.md)
+
+~~~text
+Phase RPC -> bounded transport capture -> fsynced local receipt
+                                         -> typed validation
+                                            -> unresolved/refused evidence
+                                            -> replayable collector operation
+                                               -> PostgreSQL receipt ledger
+                                                  + raw rows + occurrences
+                                                  + projection/gaps/checkpoint
+                                               -> local acknowledgement
+
+Independent monitor <- transport/contact + collector heartbeat
+                    <- committed checkpoint, heads, disk and pending receipts
+
+Sealed receipt segments + database snapshot -> private off-host archive
+                                            -> independent integrity verification
+~~~
+
+## M1.4.1 receipt format and durability boundary
+
+1. Before issuing a request, record the logical operation ID and attempt UUID in a private spool. Each physical attempt uses a freshly allocated UUID saved before network work. Reopening the same attempt for replay keeps that ID. Record format version, source endpoint and verified chain identity when available, request bytes and hash, method, cursor/tag, attempt number, capture timestamps and the operation's starting checkpoint revision. Identity bootstraps bind the source only after both identity responses validate. Avoid credentials and arbitrary headers.
+2. Use one active file per attempt for the initial implementation. Write append-only, length-bounded frames for intent, body chunks and terminal outcome. Reserve worst-case bytes and inodes before issuing each admitted request. Write and sync the intent and directory entry first. Stream the same bytes consumed by the existing fetch decoder and compute SHA-256, with bounded metadata and the existing 32 MiB body cap. Preserve HTTP and RPC rejections, transport errors and bounded partial data with a reason and completeness flag. Bytes that never reach a durable frame can only be represented as an incomplete attempt. The contract starts at the local durable boundary.
+3. A complete receipt requires a validated terminal frame with length and hash, file sync, same-filesystem atomic rename to a sealed filename and parent-directory sync. A destination collision, an incomplete write, unsupported filesystem durability or a sync failure stops acceptance. The spool writer must treat an existing sealed destination as evidence and never overwrite it. Confirm Linux storage semantics with child-process termination and isolated reboot tests. On startup verify framing and SHA-256. Preserve incomplete bytes and the valid prefix in place or in a separate sealed recovery copy with lineage. Record an incomplete disposition. A torn suffix is never silently discarded. Sealed corruption or an ID with different metadata or bytes blocks the affected source and raises an operator alert. [Node.js file APIs](https://nodejs.org/docs/latest-v24.x/api/fs.html#filehandlesync)
+4. Keep acceptance and acknowledgement separate. Replay accepted sealed records and pending operation manifests before new checkpoint-bearing polls. A source key, archive identity, format version, expected revision and digest must match. Bind a spool to its intended database and source, isolate its owner and prevent a second writer on the same spool. Retain the existing PostgreSQL row lock and revision check for concurrent or stale work.
+
+## PostgreSQL integration and replay
+
+Use an additive receipt ledger with a unique `(source_id, receipt_id)` and source-scoped reference to the resulting raw row. Include operation ID, typed disposition, digest and operation revision. Include an exact operation membership check for multi-response transactions. Validate duplicate ledger rows against receipt kind, digests and raw link. Identical network responses obtained in two separate calls still represent two observations. Replaying the same receipt creates one logical ingestion result.
+
+Keep the existing collector grouping. Chain ID and genesis register as one validated source operation. The primary page and any accepted retention probe share a poll operation and the original expected revision. Latest and finalized heads retain independent commits. The local operation journal records probe membership or its explicit failed/no-probe disposition. For a crash between attempts, replay valid durable members in order and resolve incomplete members with recorded evidence. A source error on an optional probe can follow the existing primary-only path once its reason is durable. Disk, sync or corruption failures must escape that handler and stop new checkpoint advancement. Any complete but unsupported or invalid response gets an explicit retained disposition outside the historical projection.
+
+Commit ledger links, raw data, occurrences, representative views, gap changes and any checkpoint advancement in the existing transaction. Require verified PostgreSQL crash durability for acknowledgement. A failed write keeps the receipt pending. If COMMIT confirmation is lost, read the ledger on the bound database, verify every expected link and acknowledge only what the database confirms. An already-committed operation skips replay writes and checkpoint movement. A stale revision uses the current superseded-evidence path and preserves all receipts without moving the checkpoint. Record local acknowledgements append-only after that proof. [Current transaction](../../src/database.ts#L234) · [PostgreSQL WAL settings](https://www.postgresql.org/docs/17/runtime-config-wal.html)
+
+Add the migration through the versioned runner. Leave migration 001/002, raw IDs, normalized records, occurrences, gap history and existing API JSON unchanged. Rehearse migration and old API reads on a fresh clone restored from the M1.3 final dump. Compare the ten historical table fingerprints and checkpoint before and after migration. A rollback pauses writers and keeps the new ledger and spool intact. Return to an older writer only after all receipts are reconciled and compatibility is verified. Keep historical reads available whenever the database is healthy.
+
+## Capacity and retention
+
+Configure spool byte and file limits, soft alerts, minimum filesystem reserve and a hard admission stop. Account for in-flight requests, terminal records, acknowledgement records and concurrent PostgreSQL/WAL growth. When reserve or inode limits are reached, pause new requests, preserve pending receipts and keep recovery and alerting visible. An unsafe write or an unverifiable operation stops the affected checkpoint. Benchmark fsync latency, inode use and sustained receipt throughput on the deployment filesystem. The M1.3 run alone captured about **538 MB across 19,130 distinct bodies** in its two windows, before adding journal overhead or defining an outage budget. A full probe can be substantially larger than a normal page. [M1.3 measured workload](../audit/M1_3_24H_SOAK_COMPLETION_REPORT.md)
+
+Initial local retention is append-only. Archive sealed receipts and reproducible snapshots of unresolved evidence. Disposal is eligible only for committed artifacts under an approved policy with independently verified remote content and retention status. Pending and unresolved local receipts stay protected, including when an upload succeeds.
+
+## Freshness, archive and production phases
+
+- **M1.4.2 monitoring.** Run a watchdog independent of the collector and its DB writes. Separate successful/failed transport contact, retries and latency from latest observed versus last durably advancing view ID. Track out-of-order and repeated wire observations and candidate ranges. Track separate latest and finalized head values, hash changes, reported timestamps and time since advancement. Emit distinct conditions for source unavailable, progressing slowly, finality stale, collector stopped, DB unavailable, spool pressure and backlog modes. If a DB outage prevents collector requests, report source contact as unknown unless a separately budgeted diagnostic probe confirms it. Calibrate thresholds against configured cadence and measured distributions. Treat stagnation as an observation rather than a protocol verdict.
+- **M1.4.3 off-host archive.** Evaluate a private Cloud Storage bucket with uniform bucket-level access, public access prevention, encryption, versioning and an approved retention policy. Use separate create-only writer and restore-reader identities with scoped, short-lived credentials. Seal and compress segments with SHA-256 manifests. Use create-only generation preconditions and record exact object generations, sizes and provider checksums. An independent reader must retrieve the specified generation, rehash bytes and validate the manifest and retention before acknowledging remote durability. Include committed snapshots and required pending or unresolved evidence artifacts. Measure verification throughput, cost, recovery time and restore from clean infrastructure. Whole-VM loss before a remote acknowledgement remains a separate risk. [Access controls](https://docs.cloud.google.com/storage/docs/access-control) · [Versioning](https://docs.cloud.google.com/storage/docs/object-versioning) · [Generation preconditions](https://docs.cloud.google.com/storage/docs/request-preconditions) · [Checksums](https://docs.cloud.google.com/storage/docs/data-validation)
+- **M1.4.4 failure injection.** Exercise real child-process kills at intent, append, seal, before COMMIT and after COMMIT before acknowledgement. Use a separate PostgreSQL instance and an isolated host for DB crash, slow DB, outage/restart, host reboot, bounded RPC outage/network interruption, disk pressure and real scratch ENOSPC. Exercise interrupted/partial uploads, remote outage, corrupted archived content, duplicate IDs/replay, source mismatch and invalid checkpoints. Record expected and actual results for byte hashes, disposition counts, checkpoint invariants, restart recovery and elapsed time. Existing fixtures support deterministic transport fault tests. Real crash and restore acceptance remains separate from mocks. Historical M1.3 systems stay outside the test matrix.
+- **M1.4.5 production hardening.** Use an approved host lifecycle and dedicated service identity, with single-instance supervision, persistent restart and logs, graceful drain, and separated collector, backup, API-reader and monitoring privileges. Keep PostgreSQL private. Add operational health and readiness without changing historical route formats. Validate external auth, rate and request-size limits, safe error and access logging, secret redaction and deep-history query budgets on a private staging API before exposure.
+
+## Execution gates
+
+| Phase | Evidence required to advance |
+| --- | --- |
+| 1. Audit and design | Actual repo, cloud and guest state, unchanged M1.3 artifacts, isolated baseline tests and this plan. |
+| 2. Durable capture | Unit and isolated integration tests for unavailable/crashed/restarted DB, lost ACK, process death after receipt or during append, replay, conflicting ID, corruption, truncated tail, ENOSPC, disk pressure and isolated restart/reboot. Rehearse the additive migration on a final-dump clone and verify legacy read responses. Each accepted receipt must have a matching confirmed ledger entry or a retained unresolved record with a reason. |
+| 3. Freshness | Test empty, duplicate-only and out-of-order pages independently from failed RPC, stagnant heads, stopped collector, DB outage and increasing spool backlog. |
+| 4. Off-host archive | Verify access boundaries and immutable object generation, remote hashes, retained manifest, and retrieval of both database and pending evidence with a separate reader. |
+| 5. Failure injection | Execute the cross-component fault matrix on isolated PostgreSQL, spool and archive. Compare hashes and checkpoint progression across real process/service restarts. |
+| 6. Production and API security | Review identities, network exposure, credential separation, log redaction, rollout and rollback. Exercise auth, rate limiting, readiness and request/query bounds. |
+| 7. Integrated reliability | Run an isolated deployment end to end on the selected storage and recovery topology. Measure capture-to-commit, remote acknowledgement lag and recovery. |
+| 8. Closure | Publish verified phase reports and the recovery runbook with commands demonstrated in isolation. Declare completion only after the mandatory gates pass. |
+
+The audit supports proceeding to implementation and testing in isolation. The production host, storage identity and retention approvals belong to their later gates.
