@@ -1,6 +1,6 @@
 # M1.4.1 integrated failure evidence
 
-Tests ran in a separately imported Ubuntu WSL2 lab using Node.js **24.22.3**, PostgreSQL **17.12**, a local RPC simulator and dedicated Windows private evidence storage. The existing M1.3 VPS services and archive were inspected read-only. A physical cloud VM reboot remains **NOT VERIFIED**. [Combined decision](M1_4_1_2_COMPLETION_REPORT.md)
+Tests ran in a separately imported Ubuntu WSL2 lab using Node.js **24.22.3**, PostgreSQL **17.12**, a local RPC simulator and dedicated Windows private evidence storage. The existing M1.3 VPS services and archive were inspected read-only. A separate disposable Google Compute Engine VM verified recovery after a hard reset. [Combined decision](M1_4_1_2_COMPLETION_REPORT.md)
 
 | Mandatory scenario | Procedure and expected boundary | Actual result |
 | --- | --- | --- |
@@ -14,14 +14,23 @@ Tests ran in a separately imported Ubuntu WSL2 lab using Node.js **24.22.3**, Po
 | 8. Disk pressure | Simulated thresholds with the live monitor logic and filled a private 64 MiB tmpfs while attempting an append. | **PASS.** Warning, critical and recovery transitions were exercised. Real ENOSPC had zero available blocks. The prior digest matched, admissions stopped and the incomplete evidence was retained. A second real ENOSPC run verified the final version 2 segment format. |
 | 9. Duplicate and out-of-order evidence | Replayed one operation repeatedly, delivered wire views 103, 101, 103, and captured identical bytes as a different receipt. | **PASS.** All wire offsets and original bytes matched. The two equal bodies used distinct IDs. A superseded operation did not advance the checkpoint. |
 | 10. Monitoring process failure | Killed the isolated monitor service's main PID. Also restarted the CLI in a separate process using its persisted state. | **PASS.** systemd replaced the PID and the ongoing RPC incident kept the same identity. The CLI did not re-emit the active incident on its second run. |
-| 11. VPS reboot | Preserved a pending segment and forced a restart of the disposable WSL distro. Rechecked PID 1, monitor invocation, hash and checkpoint before clearing the test fault. | **REVIEW REQUIRED.** The isolated Linux restart passed and committed the retained view once. Physical VPS reboot remains unverified. |
+| 11. VPS reboot | Used the Google Compute Engine reset operation on a disposable VM while it held a pending receipt at checkpoint 1, view 100. The first reset preserved the evidence but interrupted unsynced setup files. Restored and synced the test setup for a second reset, verified independent systemd startup, then cleared the write fault. | **PASS on repeat.** Checkpoint held at 1, view 100 across both resets. The same sealed segment passed its SHA-256 check and replayed as one raw response and one occurrence for view 101. Original pending backlog cleared. |
 | 12. Alert recovery | Used controlled outage and recovery, repeat thresholds, replay and process restart. | **PASS for tested transitions.** Tested notification deduplication and observed recovery for RPC, database, collector, view and disk conditions. |
 
 ## Commands and evidence
 
-The automated cases ran with `npm test` and an isolated loopback `TEST_DATABASE_URL`. Service checks used the supplied unit templates, `systemd-analyze verify`, `systemctl show`, `systemctl stop/start`, supervised SIGKILL, and the monitor journal. The original and resumed segment were compared with `sha256sum -c`. The disk test used an isolated tmpfs and preserved its evidence in the lab before unmounting. The forced restart used the specifically imported disposable WSL distro. The original VPS was outside all fault exercises.
+The automated cases ran with `npm test` and an isolated loopback `TEST_DATABASE_URL`. Service checks used the supplied unit templates, `systemd-analyze verify`, `systemctl show`, `systemctl stop/start`, supervised SIGKILL, and the monitor journal. The original and resumed segment were compared with `sha256sum -c`. The disk test used an isolated tmpfs and preserved its evidence in the lab before unmounting. The WSL restart used the specifically imported disposable distro. Google Compute Engine resets targeted the separate tagged VM. The original VPS was outside all fault exercises.
 
 Private evidence is under the owner's ignored `.local/m14-audit-20261201/linux-lab` directory. The lab contains the test run, service faults, restart, disk exhaustion and clone rehearsal logs. Application raw fixtures in the repository are the existing public/sanitized fixtures.
+
+## Compute Engine reboot evidence
+
+On **1 December 2026**, a disposable Ubuntu 24.04 e2-medium in `asia-south1-a` used Node.js 24.22.3, PostgreSQL 17.12, a loopback fixture RPC and a fresh loopback database. Installed source commit `5e491b80d2de5343b89e1fde87966acea95159da` was built on the guest. SSH used the existing IAP route. The instance had no service account, and PostgreSQL and the fixture listened on loopback.
+
+1. At **11:40:53 UTC**, the first `gcloud compute instances reset` interrupted a sealed pending operation for view 101. The original segment SHA-256 still matched and checkpoint revision **1** stayed at view **100**. Unflushed lab service and environment files came back empty and prevented automatic startup. The retry restored the test setup and explicitly synced the restored files. The test retained the original pending segment and checkpoint throughout.
+2. At **11:45:05 UTC**, a second hard reset changed the guest boot ID and ran the collector and independent monitor through systemd. At **11:45:48 UTC** the monitor reported the pending operation and the healthy RPC and database. SQL still showed checkpoint revision **1**, view **100**, and no committed ledger row for the pending operation.
+3. After removing the isolated write gate, the same segment replayed without manual app start and wrote its matching local acknowledgement at **11:45:54.007 UTC**. At **11:45:59 UTC**, revision **7**, view **101**, was committed. Exactly one archived receipt, one matching raw body hash and one occurrence were verified. Pending operations were zero. The retained segment SHA-256 was `b8a9b7b4d1e76d283fbe65d7bc779d989bbd39babeaca5987272e9fabd9c509b`.
+4. The private evidence bundle and the extracted original segment matched independently calculated SHA-256 digests on the D drive. The approved temporary VM and its boot disk were confirmed absent at **11:48:01 UTC**. The historical VPS was still running.
 
 ## Restore and migration
 

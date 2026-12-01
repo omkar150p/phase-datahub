@@ -16,7 +16,7 @@ Check the monitor's independent RPC condition and the affected view/head signals
 
 Record the pending operation name, hash, original checkpoint and service state. The lab verified a retained segment with `sha256sum -c` against a private manifest. Restore the intended PostgreSQL service, then start the existing collector with `systemctl start phase-datahub-collector.service` if it is stopped. Verify that the original operation and receipt IDs appear once in the ledger, pending clears, and the checkpoint progresses only after commit. Check status and recovery in the independent monitor. A database identity mismatch requires a separate reconciliation decision.
 
-The disposable guest restart exercise preserved the original segment and trace before resuming the same operation. The same preflight applies to a planned Linux-host restart. The application loads and verifies acknowledged ledger bindings, then replays pending evidence before new view requests.
+In the disposable guest and Compute Engine reset exercises, recovery preserved and replayed the original segment. Before a hard-reset drill, verify the exact disposable instance, installed unit and environment files, enabled service state, identified database and pending segment hash. Flush newly installed test setup and its directories to persistent storage before the drill. After reset, verify the new guest boot ID and independent monitor invocation, then confirm the old checkpoint while the test write gate is still active. The collector validates database bindings and replays retained evidence before new view requests. [Verified reset procedure](../audit/M1_4_1_2_INTEGRATED_FAILURE_TEST_REPORT.md)
 
 ## Incomplete writes, corrupt evidence and disk pressure
 
