@@ -1,0 +1,24 @@
+
+# M1.4.3 archive current-state audit
+
+Checked 1 December 2026. Local and remote `main` both pointed to `96bb2c782d574f3c8f50eb94c47d5116b731131f`. An earlier untracked M1.3 preflight report stays out of these commits. The current audit uses live read-only infrastructure checks and the version at that commit. [Combined completion](M1_4_1_2_COMPLETION_REPORT.md)
+
+| Area | Verified state |
+| --- | --- |
+| Existing writer | The Linux process owns an exclusive `writer.lock` and binds the spool to a database UUID, endpoint, chain and genesis. It uses one operation per segment. Original RPC bodies are stored in checked frames and kept exactly through decode and ingestion. |
+| Seal and digest | The writer syncs completed attempts, writes a version 2 seal with a prefix SHA-256 and receipt count, publishes `.seg` by hard link, and syncs the directory. Version 1 remains readable. Whole-segment SHA-256 is derived from the exact file bytes and appears in a matching `.ack` when PostgreSQL is confirmed. The seal does not encode a wall-clock sealing timestamp. |
+| File classes | Final `.seg` files can be pending, acknowledged or structurally invalid. `.open` may be active, abandoned or a redundant alias for the same sealed inode. The collector preserves torn open files. Holding the writer lock or proving a matching immutable acknowledgement is necessary before treating an open file as a terminal artifact. |
+| Acknowledgement | A local acknowledgement records the segment digest and an observation time. Acknowledged means an operation reached the DB ledger. Individual receipts can have the ledger's unresolved disposition. Filesystem state alone cannot identify DB status for individual records in an acknowledged operation. |
+| Database and replay | Migration 003 adds the binding UUID and operation/receipt ledgers. Existing raw, occurrence, representative, gap and checkpoint writes share the receipt transaction. Replay confirms operation hash, member receipts and raw links. It checks original revision for ordering and verifies previously acknowledged ledger links. |
+| Monitoring | The independent monitor already supervises source, collector, spool, storage pressure and PostgreSQL. No archive state, local archive worker or archiver unit exists at this baseline. |
+| Mumbai host | IAP read-only at 12:09:32 UTC. Root filesystem had 21,343,584,256 bytes available and 3,663,701 free inodes. The 30 GB disk hosts the historical M1.3 units and private PostgreSQL ports. The normal M1.4.1 spool, archive state and service configuration directories were absent. No production M1.4.1 segment inventory is available there. The VM still has its prior deletion schedule of 21 December 2026, 23:00 IST. |
+| Google Cloud project | Billing is enabled and bucket listing returned zero results. Two active service accounts exist, one existing custom account and one Compute default. The historical VM has no attached account. Existing identities and project details require private review before assigning archive permissions. No startup-credit balance was returned by the read-only CLI checks. |
+| Prior test evidence | D-drive M1.4.1 evidence includes a separately verified fixture segment of 1,687 bytes and a 110-byte acknowledgement, recovered in the disposable hard-reset drill. It is test evidence, with no GCS object or archive manifest at this baseline. |
+
+For the known Mumbai M1.4.1 path, active, sealed, pending, committed and remotely archived counts are all **zero because the spool is absent**. Production deployment coverage is therefore unmeasured. The inspection does not inventory arbitrary private directories on the VM. [Spool](../../src/evidence-spool.ts) · [Replay](../../src/durable-collector.ts) · [Ledger](../../db/003_evidence_receipts.sql) · [Independent monitor](M1_4_2_MONITORING_REPORT.md)
+
+## What recovery must include
+
+The verified PostgreSQL 17.12 M1.3 custom-format dump is 303,858,712 bytes and exists both on the original VM and on the D drive. The 19,130 separately captured raw files total 537,513,738 bytes and stayed on the VM during the original transfer. The database contains independently reconciled archived rows, while capture-only evidence requires its own inventory and copy. Uploading the historical files needs its own approved scope. [Backup transfer](M1_3_FINAL_BACKUP_TRANSFER_REPORT.md) · [Independent restore](M1_3_FINAL_RESTORE_VERIFICATION_REPORT.md)
+
+A new spool cannot stand in for a full historical database backup. The receipt spool binds to the original database identity and does not contain inherited rows, legacy schema, migration history, pre-cut gaps or checkpoint state. Use a tested PostgreSQL custom dump of the correct database, a verified cutoff with checkpoint and migration information, and ordered evidence after that cutoff. Treat segment-only and skipped or corrupt artifacts as separate recovery states until fingerprint checks succeed.
