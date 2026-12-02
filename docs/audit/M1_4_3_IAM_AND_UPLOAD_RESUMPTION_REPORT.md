@@ -1,6 +1,6 @@
 # M1.4.3 IAM review and upload resumption
 
-**REVIEW REQUIRED.** Dedicated-writer verification passed. The migration resumed within the approved scope, then paused when a new project-level service-agent binding was detected. The Compute default account's Editor binding remains present. The provider's automatic BigQuery Data Transfer role grant is the only verified policy delta. [Dependency inventory](M1_4_3_COMPLETE_DEFAULT_SA_DEPENDENCY_INVENTORY.md) · [Writer proof](M1_4_3_DEDICATED_WRITER_INDEPENDENCE_REPORT.md)
+**REVIEW REQUIRED. Keep upload paused.** The dedicated writer passed live revalidation. Project IAM gives the BigQuery Data Transfer service agent a token-generation allow path applicable to the exact writer resource. Policy Troubleshooter returned HTTP 403 `SERVICE_DISABLED`, leaving the complete effective decision UNKNOWN. No IAM grant, enabled API, or lifecycle schedule changed in the follow-up review. [Exact delegation review](M1_4_3_BIGQUERY_AGENT_DELEGATION_REPORT.md) · [Writer revalidation](M1_4_3_WRITER_INDEPENDENCE_REVALIDATION_REPORT.md)
 
 ## Checkpoint reconciliation
 
@@ -12,4 +12,4 @@ At the second pause, 11,663 entries were durable in the active journal. A separa
 
 ## Authorization decision
 
-The verified uploader uses the scoped named writer and has no Compute default account fallback. The added role gives a Google service agent a separate potential token-generation path. No transfer configuration was listed, and actual delegation through that path has not been established. Upload stays paused pending review of the unexpected binding and agreement on the new IAM baseline. The next authorized run can reconcile and adopt the detached checkpoint before creating any missing objects. The recovery VM and restore-reader runtime checks are still pending separately.
+The review again verified the named writer, scoped folder permissions and the absence of a Compute default account fallback. All 54 returned Data Transfer regions had zero configurations. That inventory leaves the IAM delegation path in place. Upload can proceed only after conclusive denial on the exact writer or independent approval and verification of an isolation control. Separate approval is required to enable Policy Troubleshooter. The reconciled 11,755-file checkpoint is preserved for any future GO. The recovery VM and restore-reader runtime checks remain pending. [Service-agent review](M1_4_3_BIGQUERY_SERVICE_AGENT_REVIEW.md) · [Reconciled checkpoint](M1_4_3_MIGRATION_CHECKPOINT_RECONCILIATION_REPORT.md)
