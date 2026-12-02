@@ -1,0 +1,9 @@
+# M1.4.3 dedicated archive writer independence
+
+**PASS for the uploader identity and scope.** The Windows uploader calls Google Cloud CLI access-token generation with an explicit dedicated writer impersonation target. Its OAuth client receives those short-lived credentials directly. The upload path has no fallback to Application Default Credentials or Compute Engine metadata.
+
+An independent token issued for the same named writer returned that identity from Google's userinfo endpoint. Under that token, the saved proof object was downloaded at its pinned generation and matched size and SHA-256. Object listing returned HTTP 403 for the writer and an unauthenticated metadata request returned HTTP 401. The prior create-only proof returned HTTP 412 when repeated with generation-match-zero. The custom role grants object create and get at the historical managed folder.
+
+The separate restore-reader account has the historical folder's viewer role. Its future fresh-VM runtime identity test remains pending. Public access prevention, uniform bucket access, Object Versioning and seven-day soft delete were rechecked. Bucket-level project Editor and Viewer convenience grants remained absent.
+
+The dedicated writer does not require the Compute default account's Editor binding. The existing project grant still creates a separate security risk through service-account attachment and key-management permissions. Its removal remains subject to dependency review. During the wider investigation, Google automatically added one BigQuery Data Transfer service-agent role. The writer's observed token path and scoped folder policy remained unchanged. Review of possible delegation through the provider role is required before further bulk uploads. [Dependency inventory](M1_4_3_COMPLETE_DEFAULT_SA_DEPENDENCY_INVENTORY.md)
