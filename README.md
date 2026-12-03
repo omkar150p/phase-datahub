@@ -1,10 +1,12 @@
 # Phase DataHub
 
-Phase DataHub archives consensus views from Phase mainnet. The collector preserves the original RPC responses in PostgreSQL and keeps a queryable view of the latest records, along with the gaps it observes.
+Phase DataHub collects Phase mainnet consensus views, preserves the original RPC responses in PostgreSQL, and serves a historical read API with source provenance and coverage. The archive records what the configured RPC source reports.
+
+See the [M1.4.5.1 milestone status](docs/releases/M1_4_5_1_PUBLIC_STATUS.md) for the Windows archive hardening, offline test evidence, and open migration gates. The historical GCS migration remains paused.
 
 ## Run locally
 
-Use Node.js 22.12 or newer and a PostgreSQL database. Set `DATABASE_URL` to the database connection URL in your shell, then run the setup commands.
+Use Node.js 22.12 or newer and a dedicated local PostgreSQL database. Set `DATABASE_URL` to that database's connection URL in your shell, then run the setup commands.
 
 ```sh
 npm ci
@@ -22,7 +24,7 @@ On Windows PowerShell, use `npm.cmd` and `curl.exe` if needed.
 
 ## Query views
 
-`GET /v1/consensus/views` returns views in descending ID order. The default limit is 20, with a maximum of 100. IDs, heights, and other uint64 values are decimal strings.
+`GET /v1/consensus/views` returns views in descending ID order. The default limit is 20, with a maximum of 100. Use `beforeViewId` to page through older records and `GET /v1/consensus/views/:viewId` to inspect a single view. IDs, heights, and other uint64 values are decimal strings.
 
 | Field | Contents |
 | --- | --- |
