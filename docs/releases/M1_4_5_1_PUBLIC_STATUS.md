@@ -24,4 +24,8 @@ M1.4.5.1 validation did not run a live GCP or GCS pilot, access the production j
 
 **PAUSED / NO-GO.** Live validation of the writer and reader identities remains pending. An isolated pilot must verify the exact IAM permissions, managed-folder scope and custom writer role. The BigQuery service agent's potential token-minting path remains unresolved. Production checkpoint adoption and cutover require separate approval.
 
+### Historical archive readiness on 5 December 2026
+
+The approved local historical archive passed a full size and SHA-256 verification against its saved manifest, including the final PostgreSQL backup. Retiring the source environment still requires a complete independent restore from GCS and a separate retention decision for the restricted database access-control artifact excluded from the general archive.
+
 For the collector and API setup, see [Run locally](../../README.md#run-locally).
